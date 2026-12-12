@@ -1,9 +1,8 @@
 from zoneinfo import ZoneInfo
 
-APP_VERSION = "v3.1"
+APP_VERSION = "v3.2"
 TZ_BR = ZoneInfo("America/Sao_Paulo")
 
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_LOGIN_ATTEMPTS = 5
 LOCKOUT_SECONDS = 300
 
