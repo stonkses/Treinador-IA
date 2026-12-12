@@ -125,9 +125,6 @@ def normalize_workout(item: dict) -> dict:
         "concluido": _to_bool(item.get("concluido", False)),
         "sensacao": sensacao if sensacao in SENSACOES else "Ainda não fiz",
         "feedback": str(item.get("feedback", ""))[:600],
-        "dados_arquivo": str(item.get("dados_arquivo", ""))[:300],
-        "analise_arquivo": str(item.get("analise_arquivo", ""))[:600],
-        "arquivo_hash": str(item.get("arquivo_hash", ""))[:32]
     }
 
 
