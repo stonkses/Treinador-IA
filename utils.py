@@ -98,22 +98,18 @@ def _fmt_pace_sec(sec_per_km: float) -> str:
 
 
 def compute_pace_zones(perfil: dict, provas: list[dict]) -> dict | None:
-    """Calcula zonas de ritmo (Z1-Z5) a partir do melhor tempo de prova ou tempo base 5km."""
     best_5k_eq_sec = None
     fonte = ""
 
-    # 1. Tenta extrair das provas realizadas com tempo oficial
     for p in provas:
         tempo_s = parse_time_to_seconds(p.get("tempo_prova", ""))
         dist_km = _extract_distance_km(f"{p.get('nome', '')} {p.get('modalidade', '')}")
         if tempo_s and dist_km and dist_km >= 1.0:
-            # Fórmula de Riegel para equivalência nos 5 km
             eq_5k = tempo_s * ((5.0 / dist_km) ** 1.06)
             if best_5k_eq_sec is None or eq_5k < best_5k_eq_sec:
                 best_5k_eq_sec = eq_5k
                 fonte = f"{p.get('nome')} ({p.get('tempo_prova')})"
 
-    # 2. Fallback para tempo base de 5km salvo no perfil
     if best_5k_eq_sec is None and perfil.get("tempo_5k"):
         t_perfil = parse_time_to_seconds(perfil["tempo_5k"])
         if t_perfil and t_perfil >= 600:
@@ -225,9 +221,6 @@ def build_plan_pdf(usuario: str, semana: int, perfil: dict, planilha: list[dict]
         if not is_rest:
             pdf.set_font("Helvetica", "", 9.5)
             pdf.multi_cell(0, 5, _latin1_safe(item.get("descricao", "")))
-            if item.get("dados_arquivo"):
-                pdf.set_font("Helvetica", "I", 8.5)
-                pdf.cell(0, 5, _latin1_safe(f"Relógio: {item['dados_arquivo']}"), ln=True)
         pdf.ln(2)
 
     return bytes(pdf.output())
