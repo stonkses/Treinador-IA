@@ -12,6 +12,7 @@ from config import (
 from database import (
     validar_username,
     default_athlete_data,
+    normalize_workout,
     hash_pin,
     verificar_pin,
     checar_bloqueio_login,
@@ -23,12 +24,11 @@ from database import (
 from ai_coach import (
     sanitize_prompt_input,
     request_plan_json,
-    evaluate_uploaded_activity,
     parse_and_validate_week,
     parse_next_week_with_feedback
 )
-from parsers import parse_activity_file
 from utils import (
+    now_br,
     today_br,
     esc,
     greeting_br,
@@ -467,7 +467,7 @@ else:
     # ABA 1: TREINOS DA SEMANA
     # ------------------------------------------
     with tab_treinos:
-        st.caption("Marque o que você já fez, conte como se sentiu ou envie o arquivo do seu relógio (Garmin / Strava).")
+        st.caption("Marque o que você já fez e anote como se sentiu para o treinador ajustar a próxima semana.")
 
         for i, item in enumerate(planilha_atual):
             eh_descanso = item.get("modalidade", "").lower() == "descanso"
@@ -476,11 +476,6 @@ else:
 
             with st.expander(titulo_card, expanded=not eh_descanso and not item.get("concluido")):
                 st.markdown(item["descricao"])
-
-                if item.get("dados_arquivo"):
-                    st.success(f"⌚ Atividade importada: **{item['dados_arquivo']}**")
-                    if item.get("analise_arquivo"):
-                        st.info(f"💬 **Análise do Treinador:** {item['analise_arquivo']}")
 
                 if not eh_descanso:
                     st.divider()
@@ -515,34 +510,11 @@ else:
                         "Anotações sobre o treino (opcional)",
                         value=item.get("feedback", ""),
                         max_chars=500,
-                        placeholder="Ex: Consegui manter o ritmo no final, me senti bem...",
+                        placeholder="Ex: Consegui manter o ritmo no final, fechei os 5 km em 24:10...",
                         key=k_fb,
                         on_change=persist_workout_field,
                         args=(i, "feedback", k_fb)
                     )
-
-                    arquivo_up = st.file_uploader(
-                        "Enviar arquivo do Garmin ou Strava (.fit, .tcx, .gpx)",
-                        type=["fit", "tcx", "gpx"],
-                        key=f"up_{semana_num}_{i}"
-                    )
-                    if arquivo_up is not None:
-                        try:
-                            resumo_arq, arq_hash = parse_activity_file(arquivo_up)
-                            if planilha_atual[i].get("arquivo_hash") != arq_hash:
-                                with st.spinner("Lendo atividade e avaliando desempenho..."):
-                                    analise_arq = evaluate_uploaded_activity(planilha_atual[i], resumo_arq)
-                                    planilha_atual[i]["dados_arquivo"] = resumo_arq
-                                    planilha_atual[i]["analise_arquivo"] = analise_arq[:600]
-                                    planilha_atual[i]["arquivo_hash"] = arq_hash
-                                    planilha_atual[i]["concluido"] = True
-                                    if planilha_atual[i]["sensacao"] == "Ainda não fiz":
-                                        planilha_atual[i]["sensacao"] = "Na medida certa"
-                                    dados_atleta["planilha"] = planilha_atual
-                                    save_athlete(usuario_input, dados_atleta)
-                                    st.rerun()
-                        except Exception as exc:
-                            st.error(f"Não foi possível ler esse arquivo: {exc}")
 
         st.write("")
         col_b1, col_b2 = st.columns(2)
@@ -732,47 +704,83 @@ Retorne EXCLUSIVAMENTE um objeto JSON com duas chaves:
     # ------------------------------------------
     with tab_chat:
         st.subheader("💬 Precisa adaptar algum treino?")
-        st.write("Mudou seu horário, choveu ou bateu um cansaço extra? Me conta o que houve que eu reorganizo a semana para você.")
+        st.write("Escolha o dia e me conte o que houve para eu ajustar na hora.")
 
+        dia_hoje_idx = now_br().weekday()
+        dia_hoje_nome = DIAS_SEMANA[dia_hoje_idx]
+        opcoes_alvo = [f"Só hoje ({dia_hoje_nome})"] + DIAS_SEMANA + ["A semana toda"]
+
+        alvo_ajuste = st.selectbox("O que você quer ajustar?", opcoes_alvo, index=0)
         pedido_ajuste = st.text_area(
             "O que você gostaria de mudar?",
-            max_chars=500,
-            placeholder="Ex: Hoje não deu tempo de correr, joga esse treino para amanhã.\nEx: Senti a panturrilha pesada, deixa o próximo treino bem leve.",
-            height=110
+            max_chars=400,
+            placeholder="Ex: Hoje choveu, troca por um treino indoor de 30 min.\nEx: Estou cansado, deixa o treino bem leve.",
+            height=95
         )
 
-        if st.button("Adaptar meus treinos", type="primary"):
+        if st.button("Adaptar treino", type="primary"):
             if not pedido_ajuste.strip():
                 st.warning("Me diga o que você precisa mudar primeiro.")
             else:
-                with st.spinner("Reorganizando sua semana..."):
+                with st.spinner("Ajustando..."):
                     try:
-                        pedido_clean = sanitize_prompt_input(pedido_ajuste, 500)
-                        prompt_ajuste = f"""
-O aluno pediu uma adaptação na Semana {semana_num}.
+                        pedido_clean = sanitize_prompt_input(pedido_ajuste, 400)
 
+                        if alvo_ajuste == "A semana toda":
+                            resumo_compacto = [
+                                {
+                                    "dia": t["dia"],
+                                    "modalidade": t["modalidade"],
+                                    "titulo": t["titulo"],
+                                    "duracao_ou_dist": t["duracao_ou_dist"],
+                                    "concluido": t["concluido"]
+                                }
+                                for t in planilha_atual
+                            ]
+                            prompt_ajuste = f"""
+Adapte a semana abaixo conforme o pedido do aluno:
 <treinos_atuais>
-{json.dumps(planilha_atual, ensure_ascii=False)}
+{json.dumps(resumo_compacto, ensure_ascii=False)}
 </treinos_atuais>
-
-<calendario_provas_e_zonas>
-{build_races_context(provas_salvas, zonas_ritmo)}
-</calendario_provas_e_zonas>
-
 <pedido_aluno>
 {pedido_clean}
 </pedido_aluno>
-
-REGRAS:
-1. Ajuste APENAS os dias necessários para atender o pedido dentro de <pedido_aluno>, mantendo intactos os treinos já concluídos ("concluido", "sensacao", "feedback", "dados_arquivo", "analise_arquivo", "arquivo_hash").
-2. Mantenha os 7 dias da semana (Segunda a Domingo).
-3. Retorne um array JSON atualizado com 7 objetos e as chaves: "dia", "modalidade", "titulo", "descricao", "duracao_ou_dist", "concluido", "sensacao", "feedback", "dados_arquivo", "analise_arquivo", "arquivo_hash".
+Regras: Mantenha os treinos já concluídos ("concluido": true). Retorne um array JSON com os 7 dias (Segunda a Domingo) e as chaves: "dia", "modalidade", "titulo", "descricao", "duracao_ou_dist".
 """
-                        resposta = request_plan_json(prompt_ajuste)
-                        planilha_ajustada = parse_and_validate_week(resposta)
-                        dados_atleta["planilha"] = planilha_ajustada
+                            resposta = request_plan_json(prompt_ajuste)
+                            planilha_ajustada = parse_and_validate_week(resposta)
+                            for idx_d in range(7):
+                                if planilha_atual[idx_d].get("concluido"):
+                                    planilha_ajustada[idx_d] = planilha_atual[idx_d]
+                            dados_atleta["planilha"] = planilha_ajustada
+                        else:
+                            dia_escolhido = dia_hoje_nome if alvo_ajuste.startswith("Só hoje") else alvo_ajuste
+                            idx_dia = DIAS_SEMANA.index(dia_escolhido)
+                            treino_alvo = planilha_atual[idx_dia]
+
+                            prompt_dia = f"""
+Adapte APENAS o treino de {dia_escolhido} conforme o pedido do aluno:
+<treino_atual>
+{json.dumps({"dia": treino_alvo["dia"], "modalidade": treino_alvo["modalidade"], "titulo": treino_alvo["titulo"], "descricao": treino_alvo["descricao"], "duracao_ou_dist": treino_alvo["duracao_ou_dist"]}, ensure_ascii=False)}
+</treino_atual>
+<pedido_aluno>
+{pedido_clean}
+</pedido_aluno>
+Retorne um array JSON contendo APENAS 1 objeto (para {dia_escolhido}) com as chaves: "dia", "modalidade", "titulo", "descricao", "duracao_ou_dist".
+"""
+                            resposta = request_plan_json(prompt_dia)
+                            cleaned = resposta.strip().removeprefix("```json").removesuffix("```").strip()
+                            parsed_list = json.loads(cleaned)
+                            if isinstance(parsed_list, dict):
+                                parsed_list = [parsed_list]
+
+                            novo_dia = normalize_workout(parsed_list[0])
+                            novo_dia["dia"] = dia_escolhido
+                            planilha_atual[idx_dia] = novo_dia
+                            dados_atleta["planilha"] = planilha_atual
+
                         save_athlete(usuario_input, dados_atleta)
-                        st.success("Pronto! Já atualizei seus treinos.")
+                        st.success(f"Pronto! {alvo_ajuste} atualizado.")
                         st.rerun()
                     except Exception as exc:
                         st.error(f"Não foi possível fazer o ajuste agora: {exc}")
@@ -804,12 +812,11 @@ REGRAS:
                     else:
                         status_txt = "✅ Feito" if t_ant.get("concluido") else "⬜ Não feito"
                         sens_txt = f" • Sensação: {t_ant['sensacao']}" if t_ant.get("sensacao") and t_ant.get("sensacao") != "Ainda não fiz" else ""
-                        arq_txt = f" • ⌚ {t_ant['dados_arquivo']}" if t_ant.get("dados_arquivo") else ""
                         fb_txt = f"\n\n*\"{t_ant['feedback']}\"* " if t_ant.get("feedback") else ""
 
                         st.markdown(
                             f"**{t_ant['dia']} — {t_ant['modalidade']}: {t_ant['titulo']}** ({t_ant['duracao_ou_dist']})  \n"
-                            f"{status_txt}{sens_txt}{arq_txt}{fb_txt}"
+                            f"{status_txt}{sens_txt}{fb_txt}"
                         )
                         st.divider()
             else:
